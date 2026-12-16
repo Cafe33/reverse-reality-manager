@@ -20,7 +20,8 @@ from pathlib import Path
 ROOT = Path("/var/lib/reverse-reality")
 UNITS = Path("/etc/systemd/system")
 MANAGED = ROOT / "bin" / "xray"
-SNI = "play.google.com"
+DEFAULT_SNI = "www.digikala.com"
+LEGACY_SNI = "play.google.com"
 LOCAL = "127.0.0.1"
 NAME = re.compile(r"(portal|bridge)-[0-9a-f]{12}")
 
@@ -89,11 +90,12 @@ def rule(source, destination):
 
 def portal_config(data, private):
     tag = data["tag"]
+    sni = data.get("sni", LEGACY_SNI)
     customer_tags = [f"tcp-{port}" for port in data["ports"]]
     portal = dict(tag="portal", listen="0.0.0.0", port=data["rport"], protocol="vless",
         settings=dict(decryption="none", clients=[
             dict(id=data["id"], email=tag, reverse=dict(tag=tag))]),
-        streamSettings=stream(target=SNI+":443", serverNames=[SNI],
+        streamSettings=stream(target=sni+":443", serverNames=[sni],
                               privateKey=private, shortIds=[data["sid"]]))
     doors = [dict(tag=door, listen="0.0.0.0", port=port, protocol="dokodemo-door",
                   settings=dict(address=LOCAL, port=port, network="tcp"))
@@ -103,10 +105,11 @@ def portal_config(data, private):
 
 def bridge_config(data):
     tag = data["tag"]
+    sni = data.get("sni", LEGACY_SNI)
     bridge = dict(tag="bridge", protocol="vless",
         settings=dict(address=data["host"], port=data["rport"], id=data["id"],
                       encryption="none", reverse=dict(tag=tag)),
-        streamSettings=stream(serverName=SNI, fingerprint="chrome", password=data["pbk"],
+        streamSettings=stream(serverName=sni, fingerprint="chrome", password=data["pbk"],
                               shortId=data["sid"]))
     direct, rules = [], []
     for port in data["ports"]:
@@ -137,6 +140,9 @@ def decode(code):
         or not re.fullmatch(r"[0-9a-f]{16}", data["sid"])
         or type(data["rport"]) is not int or not 10000 <= data["rport"] <= 60999):
         raise ValueError("Invalid Portal identity.")
+    sni = data.setdefault("sni", LEGACY_SNI)
+    if sni not in (DEFAULT_SNI, LEGACY_SNI):
+        raise ValueError("Unsupported REALITY SNI.")
     validate_ports(data["ports"])
     if data["rport"] in data["ports"]:
         raise ValueError("REALITY and customer ports must be different.")
@@ -261,8 +267,10 @@ def iran():
     xray = install_xray()
     private = key(xray, "Private")
     data = dict(tag=name, host=host, rport=secrets.choice(available), id=str(uuid.uuid4()),
-                ports=ports, pbk=key(xray, "Password|Public", "-i", private), sid=secrets.token_hex(8))
+                ports=ports, pbk=key(xray, "Password|Public", "-i", private),
+                sid=secrets.token_hex(8), sni=DEFAULT_SNI)
     create(dict(name=name, role="Iran", **data), portal_config(data, private), xray)
+    print("REALITY SNI:", data["sni"])
     print("Paste this code on Kharej:\n"+encode(data))
 
 def kharej():
